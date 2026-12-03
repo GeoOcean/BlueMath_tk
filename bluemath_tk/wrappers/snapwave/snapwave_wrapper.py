@@ -206,7 +206,8 @@ class SnapWaveModelWrapper(BaseModelWrapper):
         point_variables : tuple of str, optional
             Output variables kept when postprocessing (short names, see
             :data:`~bluemath_tk.wrappers.snapwave.snapwave_utils.POINT_VARS`).
-            None keeps everything. Default is ``("hs", "tp", "dir", "spr")``.
+            None keeps everything. Default is ``("hs", "tp", "dir", "spr", "dw")``
+            (``dw``: breaking dissipation, W/m²).
         store_parameters : tuple of str, optional
             Scalar case parameters stored in each postprocessed case as
             ``f"{name}_forcing"`` variables along the case dimension (e.g.

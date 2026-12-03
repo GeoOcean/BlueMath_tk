@@ -29,6 +29,7 @@ POINT_VARS: dict[str, str] = {
     "point_tp": "tp",
     "point_wavdir": "dir",
     "point_dirspr": "spr",
+    "point_dw": "dw",  # depth-induced breaking dissipation (W/m²)
 }
 
 #: Forcing variable -> file name inside a case folder.
@@ -324,8 +325,8 @@ def read_his_file(
     """
     Load a SnapWave history (observation points) NetCDF, renamed to short names.
 
-    ``point_hm0``/``point_tp``/``point_wavdir``/``point_dirspr`` become
-    ``hs``/``tp``/``dir``/``spr``; the ``runtime`` dimension and bookkeeping
+    ``point_hm0``/``point_tp``/``point_wavdir``/``point_dirspr``/``point_dw``
+    become ``hs``/``tp``/``dir``/``spr``/``dw``; the ``runtime`` dimension and bookkeeping
     variables (``crs``, ``station_id``) are dropped.
 
     Parameters
