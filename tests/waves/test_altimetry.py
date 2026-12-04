@@ -9,10 +9,15 @@ import xarray as xr
 
 from bluemath_tk.waves.altimetry import (
     altimeter_near,
+    altimeter_near_points,
     altimeter_passes,
+    SquareGrid,
+    altimeter_in_box,
     collocate,
+    grid_passes,
     haversine_km,
     open_altimeter,
+    screen_with_nadir,
 )
 
 
@@ -106,6 +111,41 @@ class TestAltimetry(unittest.TestCase):
         none = collocate(hindcast.isel(time=slice(0, 5)), passes, max_time_diff="30min")
         self.assertTrue(none.empty)
 
+    def test_near_points_matches_one_point_reads(self):
+        """Several points read once give each point what a one-point read gives."""
+
+        lons, lats = [4.0, 3.92, 0.0], [53.5, 53.52, 10.0]
+        obs = altimeter_near_points(self.ds, lons, lats, radius_km=20, min_depth=10)
+        for i, (x, y) in enumerate(zip(lons, lats)):
+            one = altimeter_near(self.ds, x, y, radius_km=20, min_depth=10)
+            mine = obs[obs["point"] == i].drop(columns="point").reset_index(drop=True)
+            pd.testing.assert_frame_equal(mine, one, check_dtype=False)
+        self.assertEqual(int((obs["point"] == 2).sum()), 0)  # a point with no cell data
+        shared = obs.groupby(["time", "hs"]).size()
+        self.assertGreater(int((shared > 1).sum()), 0)  # obs near both points counted twice
+
+    def test_time_trim(self):
+        """A time window trims a sorted cell slice to the window plus a day."""
+
+        from bluemath_tk.waves.altimetry import _trim_slice
+
+        times = xr.DataArray(pd.date_range("2010-01-01", periods=100, freq="D").values, dims="obs")
+        part = _trim_slice(times, slice(10, 90), slice("2010-02-01", "2010-02-10"))
+        self.assertEqual((part.start, part.stop), (30, 41))  # Jan 31 .. Feb 10 (+1 day)
+        whole = _trim_slice(times, slice(0, 100), slice("2010", None))
+        self.assertEqual((whole.start, whole.stop), (0, 100))
+        none = _trim_slice(times, slice(0, 100), slice("2011", None))
+        self.assertEqual(none.stop - none.start, 0)
+
+    def test_in_box(self):
+        """A box read keeps the observations inside it (plus the margin)."""
+
+        obs = altimeter_in_box(self.ds, (3.85, 4.2), (53.4, 53.6), flags=None)
+        self.assertEqual(len(obs), 10)
+        wide = altimeter_in_box(self.ds, (3.85, 4.2), (53.4, 53.6), margin_km=60, flags=None)
+        self.assertEqual(len(wide), 11)
+        self.assertTrue(obs["time"].is_monotonic_increasing)
+
     def test_haversine(self):
         """One degree of latitude is ~111 km."""
 
@@ -198,3 +238,68 @@ class TestSwot(unittest.TestCase):
         # zeros stay in the median (a failed retrieval in calm seas)
         self.assertAlmostEqual(float(passes["hs"].iloc[0]), 2.05, places=5)
         self.assertAlmostEqual(float(passes["hs"].iloc[1]), 1.1, places=5)
+
+
+class TestNadirAndGrid(unittest.TestCase):
+    """SWOT nadir screen and fixed-grid binning (no store needed)."""
+
+    def test_screen_is_one_sided_and_local(self):
+        t = pd.Timestamp("2024-02-09T12:00")
+        nadir = pd.DataFrame(
+            {
+                "time": [t, t + pd.Timedelta("5s"), t + pd.Timedelta("2h")],
+                "lon": [3.0, 3.0, 3.0],
+                "latitude": [53.0, 53.05, 53.0],
+                "hs": [2.0, 2.2, 6.0],
+            }
+        )
+        passes = pd.DataFrame(
+            {
+                "lon": [3.2, 3.2, 3.2, 3.2, 8.0],
+                "lat": [53.0, 53.0, 53.0, 53.0, 53.0],
+                "hs": [6.0, 0.5, 2.5, 6.0, 7.0],
+            },
+            index=pd.DatetimeIndex(
+                [t, t, t, t + pd.Timedelta("2h"), t], name="time"
+            ),
+        )
+        out = screen_with_nadir(passes, nadir)
+        self.assertAlmostEqual(float(out["nadir_hs"].iloc[0]), 2.1)
+        self.assertEqual(list(out["nadir_n"]), [2, 2, 2, 1, 0])
+        # artefact out; lower than nadir kept; within tolerance kept; storm the
+        # nadir also sees kept; no nadir within 100 km kept
+        self.assertEqual(list(out["ok"]), [False, True, True, True, True])
+
+    def test_grid_index_and_centre(self):
+        grid = SquareGrid.around([3.0, 3.5], [52.0, 52.5], size_km=2)
+        self.assertEqual(grid.crs, "EPSG:32631")
+        i, j = grid.index([3.0, 3.0001], [52.0, 52.0])
+        self.assertEqual((int(i[0]), int(j[0])), (int(i[1]), int(j[1])))
+        lon, lat = grid.centre(i, j)
+        self.assertLess(float(haversine_km(lon[0], lat[0], 3.0, 52.0)), 1.5)
+        ci, cj = grid.index(lon, lat)
+        self.assertEqual((int(ci[0]), int(cj[0])), (int(i[0]), int(j[0])))
+        clon, clat = grid.corners(i[:1], j[:1])
+        self.assertEqual(clon.shape, (1, 4))
+
+    def test_grid_passes(self):
+        grid = SquareGrid.around([3.0], [52.0], size_km=2)
+        lon0, lat0 = grid.centre(0, 0)
+        t = pd.Timestamp("2024-06-01T04:51")
+        obs = pd.DataFrame(
+            {
+                "lon": [lon0, lon0 + 0.001, lon0 + 0.05, lon0],
+                "latitude": [lat0, lat0, lat0, lat0],
+                "time": [t, t + pd.Timedelta("1s"), t, t + pd.Timedelta("21D")],
+                "hs": [1.0, 2.0, 3.0, 4.0],
+                "cycle": [16, 16, 16, 17],
+                "pass": [85, 85, 85, 85],
+            }
+        )
+        out = grid_passes(obs, grid)
+        self.assertEqual(len(out), 3)
+        first = out[(out.i == 0) & (out.j == 0) & (out.cycle == 16)].iloc[0]
+        self.assertEqual(first["n"], 2)
+        self.assertAlmostEqual(first["hs"], 1.5)
+        kept = grid_passes(obs, grid, cells=pd.DataFrame({"i": [0], "j": [0]}))
+        self.assertEqual(len(kept), 2)
