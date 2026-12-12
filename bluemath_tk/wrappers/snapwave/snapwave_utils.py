@@ -12,6 +12,7 @@ SnapWave case folders contain plain-text inputs next to ``snapwave.inp``:
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -20,12 +21,30 @@ import pandas as pd
 import xarray as xr
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
+logger = logging.getLogger(__name__)
+
 #: SnapWave history (``his_file``) variables -> short names.
 POINT_VARS: dict[str, str] = {
     "point_hm0": "hs",
     "point_tp": "tp",
     "point_wavdir": "dir",
     "point_dirspr": "spr",
+    "point_dw": "dw",  # depth-induced breaking dissipation (W/m²)
+}
+
+#: Attributes that replace SnapWave's: its his file labels the mean direction
+#: (``thetam`` at the point) as the peak direction, and ``point_tp`` as a spectral
+#: peak period, although without wind it is the domain-mean boundary period.
+POINT_ATTRS: dict[str, dict[str, str]] = {
+    "tp": {
+        "units": "s",
+        "long_name": "Wave period (boundary mean Tp without wind; not a spectral peak)",
+    },
+    "dir": {
+        "units": "degree",
+        "standard_name": "sea_surface_wave_from_direction",
+        "long_name": "Mean wave from direction",
+    },
 }
 
 #: Forcing variable -> file name inside a case folder.
@@ -39,6 +58,14 @@ FORCING_FILES: dict[str, str] = {
 
 #: Bulk variables expected by :func:`boundary_time_series`.
 BOUNDARY_VARS: tuple[str, ...] = ("hs", "tp", "dir", "spr")
+
+#: Largest directional spread (deg) SnapWave can take. Its boundary spectrum is
+#: ``cos^ms`` with ``ms = 1 / σ² - 1`` (σ in rad), cut at ±90° of the direction:
+#: ``ms`` reaches 0 (a flat half circle) at σ = 57.3° and turns negative beyond,
+#: where the distribution peaks at ±90° of the wave direction. At 55° it is
+#: nearly flat (``ms`` ≈ 0.09). A broader bulk spread is a mix of seas from
+#: several directions: force their partitions instead.
+MAX_SPREAD: float = 55.0
 
 
 # ---------------------------------------------------------------------------
@@ -313,9 +340,10 @@ def read_his_file(
     """
     Load a SnapWave history (observation points) NetCDF, renamed to short names.
 
-    ``point_hm0``/``point_tp``/``point_wavdir``/``point_dirspr`` become
-    ``hs``/``tp``/``dir``/``spr``; the ``runtime`` dimension and bookkeeping
-    variables (``crs``, ``station_id``) are dropped.
+    ``point_hm0``/``point_tp``/``point_wavdir``/``point_dirspr``/``point_dw``
+    become ``hs``/``tp``/``dir``/``spr``/``dw``; the ``runtime`` dimension and bookkeeping
+    variables (``crs``, ``station_id``) are dropped. ``tp`` and ``dir`` get the attributes
+    of ``POINT_ATTRS`` in place of SnapWave's peak labels.
 
     Parameters
     ----------
@@ -334,7 +362,11 @@ def read_his_file(
         ds = ds.drop_dims(["runtime"], errors="ignore")
         ds = ds.drop_vars(["crs", "station_id"], errors="ignore").load()
 
-    return ds.rename({k: v for k, v in POINT_VARS.items() if k in ds.data_vars})
+    ds = ds.rename({k: v for k, v in POINT_VARS.items() if k in ds.data_vars})
+    for name, attrs in POINT_ATTRS.items():
+        if name in ds:
+            ds[name].attrs = dict(attrs)
+    return ds
 
 
 # ---------------------------------------------------------------------------
@@ -407,6 +439,7 @@ def boundary_time_series(
         (``hs_nodes``, ...).
     variables : tuple of str, optional
         Variables to export. Default is ``("hs", "tp", "dir", "spr")``.
+        ``spr`` is clipped at :data:`MAX_SPREAD` (with a warning).
 
     Returns
     -------
@@ -434,6 +467,14 @@ def boundary_time_series(
     else:
         forcing = forcing.sortby(node_dim)
     forcing = forcing.transpose("time", node_dim, ...)
+    if "spr" in variables:
+        broad = int((forcing["spr"] > MAX_SPREAD).sum())
+        if broad:
+            logger.warning(
+                "spr above %.0f deg (SnapWave's broadest) in %d of %d values: clipped",
+                MAX_SPREAD, broad, forcing["spr"].size,
+            )
+        forcing = forcing.assign(spr=forcing["spr"].clip(max=MAX_SPREAD))
     out: dict[str, list] = {
         f"{var}_{key_suffix}": forcing[var].values.tolist() for var in variables
     }

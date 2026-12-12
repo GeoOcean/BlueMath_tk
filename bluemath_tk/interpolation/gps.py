@@ -48,6 +48,10 @@ from ..core.decorators import validate_gp_data
 from ..core.plotting.scatter import validation_scatter
 from ._base_interpolation import BaseInterpolation
 
+#: Cholesky jitter (float32) of the GP fit and prediction: only added when the plain
+#: Cholesky of the training covariance fails (near-duplicate training points).
+CHOLESKY_JITTER = 1e-1
+
 
 class GPError(Exception):
     """
@@ -584,7 +588,7 @@ class ExactGPInterpolation(BaseInterpolation):
             for epoch in epoch_range:
                 optimizer.zero_grad()
 
-                with gpytorch.settings.cholesky_jitter(1e-1):
+                with gpytorch.settings.cholesky_jitter(CHOLESKY_JITTER):
                     output = model(X_tensor)
                     loss = -mll(output, y_tensor)
 
@@ -769,7 +773,9 @@ class ExactGPInterpolation(BaseInterpolation):
 
             step = batch_size or max(1, len(X_tensor))
             means, lowers, uppers = [], [], []
-            with torch.no_grad(), gpytorch.settings.fast_pred_var():
+            # the jitter of the fit: a near-singular training covariance that the fit
+            # tolerated must not fail here (only used when the plain Cholesky fails)
+            with torch.no_grad(), gpytorch.settings.fast_pred_var(), gpytorch.settings.cholesky_jitter(CHOLESKY_JITTER):
                 for start in range(0, len(X_tensor), step):
                     pred_dist = likelihood(model(X_tensor[start : start + step]))
                     means.append(pred_dist.mean.cpu().numpy())
