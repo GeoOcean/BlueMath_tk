@@ -32,6 +32,21 @@ POINT_VARS: dict[str, str] = {
     "point_dw": "dw",  # depth-induced breaking dissipation (W/m²)
 }
 
+#: Attributes that replace SnapWave's: its his file labels the mean direction
+#: (``thetam`` at the point) as the peak direction, and ``point_tp`` as a spectral
+#: peak period, although without wind it is the domain-mean boundary period.
+POINT_ATTRS: dict[str, dict[str, str]] = {
+    "tp": {
+        "units": "s",
+        "long_name": "Wave period (boundary mean Tp without wind; not a spectral peak)",
+    },
+    "dir": {
+        "units": "degree",
+        "standard_name": "sea_surface_wave_from_direction",
+        "long_name": "Mean wave from direction",
+    },
+}
+
 #: Forcing variable -> file name inside a case folder.
 FORCING_FILES: dict[str, str] = {
     "hs": "hs.txt",
@@ -327,7 +342,8 @@ def read_his_file(
 
     ``point_hm0``/``point_tp``/``point_wavdir``/``point_dirspr``/``point_dw``
     become ``hs``/``tp``/``dir``/``spr``/``dw``; the ``runtime`` dimension and bookkeeping
-    variables (``crs``, ``station_id``) are dropped.
+    variables (``crs``, ``station_id``) are dropped. ``tp`` and ``dir`` get the attributes
+    of ``POINT_ATTRS`` in place of SnapWave's peak labels.
 
     Parameters
     ----------
@@ -346,7 +362,11 @@ def read_his_file(
         ds = ds.drop_dims(["runtime"], errors="ignore")
         ds = ds.drop_vars(["crs", "station_id"], errors="ignore").load()
 
-    return ds.rename({k: v for k, v in POINT_VARS.items() if k in ds.data_vars})
+    ds = ds.rename({k: v for k, v in POINT_VARS.items() if k in ds.data_vars})
+    for name, attrs in POINT_ATTRS.items():
+        if name in ds:
+            ds[name].attrs = dict(attrs)
+    return ds
 
 
 # ---------------------------------------------------------------------------

@@ -46,7 +46,11 @@ def _fake_his(case_dir: str, n_times: int = 1, error: float = 1e-4) -> None:
         {
             "point_hm0": (("time", "stations"), np.full(shape, 0.5)),
             "point_tp": (("time", "stations"), np.full(shape, 9.0)),
-            "point_wavdir": (("time", "stations"), np.full(shape, 300.0)),
+            "point_wavdir": (
+                ("time", "stations"),
+                np.full(shape, 300.0),
+                {"long_name": "Peak wave direction"},
+            ),
             "point_dirspr": (("time", "stations"), np.full(shape, 20.0)),
             "station_x": (("stations",), POINTS["lon"].values),
             "station_y": (("stations",), POINTS["lat"].values),
@@ -116,6 +120,8 @@ class TestSnapWaveMetaModelWrapper(unittest.TestCase):
         self.assertEqual(ds.sizes["case_num"], 3)
         self.assertIn("hs", ds)
         self.assertNotIn("point_hm0", ds)
+        self.assertEqual(ds["dir"].attrs["long_name"], "Mean wave from direction")
+        self.assertNotIn("peak", ds["tp"].attrs.get("standard_name", ""))
 
     def test_unconverged_case_dropped(self):
         """A case whose last error is above max_error is left out."""
