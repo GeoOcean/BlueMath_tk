@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from bluemath_tk.wrappers.snapwave.snapwave_wrapper import _array_spec, slurm_array_blocks
+from bluemath_tk.wrappers._utils_wrappers import slurm_array_spec, slurm_array_blocks
 
 
 class TestSlurmBlocks(unittest.TestCase):
@@ -17,8 +17,8 @@ class TestSlurmBlocks(unittest.TestCase):
 
     def test_subset_and_spec(self):
         blocks = slurm_array_blocks(np.array([3, 4, 5, 9, 10001, 10002]), 9999)
-        self.assertEqual(_array_spec(blocks[0][1] - blocks[0][0]), "3-5,9")
-        self.assertEqual(_array_spec(blocks[1][1] - blocks[1][0]), "2-3")
+        self.assertEqual(slurm_array_spec(blocks[0][1] - blocks[0][0]), "3-5,9")
+        self.assertEqual(slurm_array_spec(blocks[1][1] - blocks[1][0]), "2-3")
 
 
 if __name__ == "__main__":
