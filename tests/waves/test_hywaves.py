@@ -74,6 +74,33 @@ class TestSectors(unittest.TestCase):
         self.assertTrue(in_nautical_sector(180.0, left, right))
         self.assertFalse(in_nautical_sector(0.0, left, right))
 
+    def test_prepare_case_hindcasts_clips_land(self):
+        """Land touching the padded box is clipped to it, not kept whole."""
+
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            world = tmp / "world"
+            world.mkdir()
+            gpd.GeoDataFrame(
+                {"fid": [1]}, geometry=[Point(2.5, 52.5)], crs="EPSG:4326"
+            ).to_file(world / "whacs_coords.gpkg", driver="GPKG")
+            continent = box(-20.0, 30.0, 180.0, 75.0)
+            gpd.GeoDataFrame(geometry=[continent], crs="EPSG:4326").to_file(
+                tmp / "land.gpkg", driver="GPKG"
+            )
+            out = sectors.prepare_case_hindcasts(
+                self.aoi, tmp / "case", world, tmp / "land.gpkg", buffer_km=50.0
+            )
+            land = sectors.load_land(out / "land.gpkg")
+            west, south, east, north = land.total_bounds
+            self.assertGreater(west, 0.0)
+            self.assertLess(east, 5.0)
+            self.assertGreater(south, 51.0)
+            self.assertLess(north, 54.0)
+
     def test_goals_dict(self):
         """Each goal gets target, sector and nearest catalog node."""
 

@@ -1,4 +1,4 @@
-PROJECT 'test' '{{ "%04d" % case_num }}'
+PROJECT 'test' '{{ "%04d" % (case_num % 10000) }}'
 MODE STATIONARY TWODIMENSIONAL
 COORDINATES SPHERICAL CCM
 SET LEVEL={{ wl }} NAUTICAL

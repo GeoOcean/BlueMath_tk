@@ -18,7 +18,7 @@ from wavespectra.construct import construct_partition
 
 from ...core.operations import get_uv_components
 from .._base_wrappers import BaseModelWrapper
-from .._utils_wrappers import write_array_in_file
+from .._utils_wrappers import submit_slurm_array_blocks, write_array_in_file
 from .swan_utils import generate_forcing_file_GreenWaves, sbatch_file_greenwaves
 
 
@@ -910,7 +910,9 @@ SWAN_SLURM_ARRAY_TEMPLATE = """#!/bin/bash
 {extra_sbatch}
 {setup}
 
-case_dir=$(sed -n "${{SLURM_ARRAY_TASK_ID}}p" {case_dirs_file})
+# OFFSET (exported by run_cases_slurm) shifts the task id past earlier blocks
+line=$((SLURM_ARRAY_TASK_ID + ${{OFFSET:-0}}))
+case_dir=$(sed -n "${{line}}p" {case_dirs_file})
 cd "$case_dir"
 swan.exe > wrapper_out.log 2> wrapper_error.log
 """
@@ -1254,9 +1256,10 @@ class SwanBoundaryModelWrapper(BaseModelWrapper):
         cases_to_run: list[int] | None = None,
         max_parallel: int | None = None,
         **script_kwargs,
-    ) -> None:
+    ) -> list[str]:
         """
-        Write the SLURM array script and submit it with ``sbatch``.
+        Write the SLURM array script and submit it with ``sbatch``, in blocks
+        below the array-size limit, each after the previous one.
 
         Parameters
         ----------
@@ -1266,16 +1269,20 @@ class SwanBoundaryModelWrapper(BaseModelWrapper):
             Maximum simultaneously running tasks (``%`` array throttle).
         **script_kwargs
             Passed to :meth:`write_slurm_array`.
+
+        Returns
+        -------
+        list of str
+            SLURM job ids, one per block.
         """
 
         script = self.write_slurm_array(**script_kwargs)
-        if cases_to_run is None:
-            array = f"1-{len(self.cases_dirs)}"
-        else:
-            array = ",".join(str(int(i) + 1) for i in cases_to_run)
-        if max_parallel is not None:
-            array += f"%{int(max_parallel)}"
-        self.run_cases_bulk(launcher=f"sbatch --array={array} {script}")
+        lines = (
+            np.arange(1, len(self.cases_dirs) + 1)
+            if cases_to_run is None
+            else np.asarray(cases_to_run, dtype=int) + 1
+        )
+        return submit_slurm_array_blocks(script, lines, self.output_dir, max_parallel, self.logger)
 
     def read_case_table(
         self, case_dir: str, case_context: dict, row_dim: str, row

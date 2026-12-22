@@ -121,8 +121,10 @@ def prepare_case_hindcasts(
     ``buffer_km``) from the world master files via a bbox-filtered
     ``geopandas.read_file`` -- backed by each format's spatial index -- so
     global files (millions of points, a full-resolution world coastline)
-    never get loaded in full. The cropped subset is written to *out_dir* in
-    the layout :func:`load_catalogs` and :func:`load_land` expect
+    never get loaded in full. Land polygons are also clipped to the padded
+    box: a continent touching it would otherwise come in whole (and may not
+    project to the case's UTM zone). The cropped subset is written to
+    *out_dir* in the layout :func:`load_catalogs` and :func:`load_land` expect
     (``<name>_coords.gpkg`` per hindcast, ``land.gpkg``).
 
     Parameters
@@ -182,7 +184,8 @@ def prepare_case_hindcasts(
         shutil.rmtree(tmp_dir)
         raise FileNotFoundError(f"No *_coords.gpkg files in {world_hindcasts_dir}")
 
-    land = gpd.read_file(world_land_path, bbox=bbox)
+    land = gpd.read_file(world_land_path, bbox=bbox).clip(bbox)
+    land = land[~land.is_empty]
     land.to_file(tmp_dir / "land.gpkg", driver="GPKG")
 
     if out_dir.exists():
