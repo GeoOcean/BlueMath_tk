@@ -184,7 +184,7 @@ class KMA(BaseClustering):
         self.is_fitted: bool = False
         self.regression_guided: dict = {}
 
-    def _get_initial_centers(self, data: list) -> list:
+    def _get_initial_centers(self, data: list, seed: int | None = None) -> list:
         """
         Get initial centers/medians/medoids for the algorithm.
 
@@ -235,8 +235,9 @@ class KMA(BaseClustering):
                     initial_centers = np.array(self._init_centers).tolist()
         else:
             # Initialize randomly
-            if self.seed is not None:
-                np.random.seed(self.seed)
+            effective_seed = self.seed if seed is None else seed
+            if effective_seed is not None:
+                np.random.seed(effective_seed)
             n_samples = len(data) if isinstance(data, list) else data.shape[0]
             initial_centers_idx = np.random.choice(
                 n_samples, size=self.num_clusters, replace=False
@@ -313,7 +314,9 @@ class KMA(BaseClustering):
 
         return self._model
 
-    def _fit_clustering(self, normalized_data: pd.DataFrame):
+    def _fit_clustering(
+        self, normalized_data: pd.DataFrame, seed: int | None = None
+    ):
         """
         Fit the clustering algorithm to normalized data.
 
@@ -332,7 +335,7 @@ class KMA(BaseClustering):
                 data = normalized_data.values.tolist()
 
             # Get initial centers
-            initial_centers = self._get_initial_centers(data)
+            initial_centers = self._get_initial_centers(data, seed=seed)
 
             # Create and process the model
             self._create_pyclustering_model(data, initial_centers)
@@ -616,11 +619,16 @@ class KMA(BaseClustering):
                 # If MDA init was provided, use it for first try, then random
                 if init_mda_centroids is not None and number_of_tries == 0:
                     self._init_centers = init_mda_centroids
+                    attempt_seed = self.seed
                 else:
                     self._init_centers = None
-                    self.seed = None  # Use different random state each try
+                    attempt_seed = (
+                        None
+                        if self.seed is None
+                        else (self.seed + number_of_tries) % (2**32)
+                    )
 
-                self._fit_clustering(self.normalized_data)
+                self._fit_clustering(self.normalized_data, seed=attempt_seed)
                 predicted_labels = self._labels.copy()
 
                 _unique_labels, counts = np.unique(predicted_labels, return_counts=True)
