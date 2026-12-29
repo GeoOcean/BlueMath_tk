@@ -547,5 +547,45 @@ class TestKMA(unittest.TestCase):
         self.assertTrue(np.all(counts >= 50))
 
 
+    def test_min_number_of_points_preserves_seed_reproducibility(self):
+        """Test seed preservation and reproducibility across min_number_of_points."""
+        np.random.seed(123)
+        data = self.df.copy()
+
+        # Choose parameters that require multiple attempts for min_number_of_points
+        kma_probe = KMA(num_clusters=15, seed=0)
+        kma_probe.fit(data=data)
+        _, initial_counts = np.unique(
+            kma_probe.centroid_real_indices, return_counts=True
+        )
+        # Ensure min_number_of_points is strictly greater than the smallest cluster
+        # from the first attempt so that the retry loop is exercised.
+        min_pts = int(initial_counts.min()) + 5
+
+        np.random.seed(111)
+        kma1 = KMA(num_clusters=15, seed=0)
+        kma1.fit(
+            data=data,
+            min_number_of_points=min_pts,
+            max_number_of_iterations=50,
+        )
+
+        # Perturb global RNG state between runs to verify self.seed controls retries
+        np.random.seed(999)
+        kma2 = KMA(num_clusters=15, seed=0)
+        kma2.fit(
+            data=data,
+            min_number_of_points=min_pts,
+            max_number_of_iterations=50,
+        )
+
+        self.assertEqual(kma1.seed, 0)
+        self.assertEqual(kma2.seed, 0)
+        np.testing.assert_array_equal(
+            kma1.centroid_real_indices, kma2.centroid_real_indices
+        )
+        pd.testing.assert_frame_equal(kma1.centroids, kma2.centroids)
+
+
 if __name__ == "__main__":
     unittest.main()
